@@ -1,0 +1,126 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: Arial, sans-serif;
+  background: #ffe8e8;
+  color: #000000;
+  display: flex;
+  justify-content: center;
+  padding: 20px;
+}
+
+.settings {
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.PID_Controller,
+.global-container {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+h1 {
+  margin-top: 0;
+  margin-bottom: 18px;
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+}
+
+label {
+  display: block;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+input[type="number"] {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+  padding: 10px 14px;
+}
+
+.setpoint-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.setpoint-controls input[type="number"] {
+  flex: 1;
+  max-width: none;
+}
+
+.sendSetpoint {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  body {
+    padding: 12px;
+  }
+
+  .settings {
+    grid-template-columns: 1fr;
+  }
+
+  .PID_Controller,
+  .global-container {
+    padding: 16px;
+  }
+
+  
+  button {
+    width: 100%;
+    max-width: none;
+    background-color:#27c2ff;
+    border: 1px solid #2773ff;
+    border-radius: 5px;
+  }
+  .button_plus{
+    background-color:#42b102 ;
+    border: 1px solid #639aff;
+    border-radius: 5px;
+  }
+
+  .button_min{
+    background-color:#b14e21 ;
+    border: 1px solid #941100;
+    border-radius: 5px;
+  }
+  .setpoint-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .setpoint-controls input[type="number"] {
+    order: 1;
+  }
+
+  .setpoint-controls button:first-child {
+    order: 3;
+  }
+
+  .setpoint-controls button:last-child {
+    order: 2;
+  }
+}

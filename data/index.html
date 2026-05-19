@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PID Tuning</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="settings">
+    <div class="PID_Controller">
+        <h1>PID Tuning</h1>
+
+        <label>Kp</label>
+        <input id="kp" type="number" step="0.01">
+
+        <label>Ki</label>
+        <input id="ki" type="number" step="0.01">
+
+        <label>Kd</label>
+        <input id="kd" type="number" step="0.01">
+
+        <button onclick="sendPID()">Update</button>
+    </div>  
+    
+    <div class="global-container">
+        <h1>Setpoint</h1>
+        <div class="setpoint-controls">
+            <button class="button_min" onclick="decrementSetpoint()">-</button>
+            <input id="setpoint" type="number" step="0.1">
+            <button class="button_plus" onclick="incrementSetpoint()">+</button>
+        </div>
+          <button onclick="sendSetpoint()">Send setpoint</button>
+    </div>
+    <div id="sendSetpoint" class="sendSetpoint"></div>
+  </div>
+  
+  <script src="script.js"></script>
+</body>
+

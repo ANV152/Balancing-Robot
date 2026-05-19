@@ -1,0 +1,204 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_MPU6050.h>
+#include <math.h>
+#include "PID_Controller.hpp"
+#include <AccelStepper.h>
+#include <MultiStepper.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+
+// -------------------- MOTOR VARIABLES --------------------
+const int DIR_0 = 12;
+const int STEP_0 = 14;
+const int DIR_1 = 26;
+const int STEP_1 = 25;
+const int steps_per_rev = 800;
+
+AccelStepper stepper(AccelStepper::DRIVER, STEP_0, DIR_0);
+AccelStepper stepper1(AccelStepper::DRIVER, STEP_1, DIR_1);
+MultiStepper multistepper;
+
+// -------------------- POT & BUTTONS --------------------
+const int POT_PIN = 36;
+const int Kp_Button = 5;
+const int Ki_Button = 32;
+const int Kd_Button = 18;
+
+// -------------------- MPU6050 --------------------
+Adafruit_MPU6050 mpu;
+sensors_event_t accel, gyroscope, temp;
+float RateCalibrationRoll, RateCalibrationPitch,RateCalibrationYaw = 0.0;
+int RateCalibrationIteration;
+float AccX, AccY, AccZ;
+float AngleRoll, AnglePitch;
+
+
+
+// -------------------- PID --------------------
+float kp = 40.0, ki = 0.001, kd = 3.0;
+float setpoint = 0.0;
+float measurementRate = 100;
+float dt = 1/measurementRate; // 100 Hz loop
+PID_Controller PID(kp, ki, kd, dt);
+
+// -------------------- Kalman --------------------
+float KalmanAnglePitch = 0, KalmanUncertaintyAnglePitch = 4.0;
+float KalmanAngleRoll = 0, KalmanUncertaintyAngleRoll = 4.0;
+float Kalman1DOutput[2];
+
+// -------------------- Globals Shared --------------------
+volatile float g_pitchAngle = 0;
+volatile int g_stepperSpeed = 0;
+SemaphoreHandle_t dataMutex;
+
+// -------------------- Utility --------------------
+float mapf(float value, float in_min, float in_max, float out_min, float out_max) {
+  return (value - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
+}
+
+void kalman_1d(float &KalmanState, float &KalmanUncertainty, float KalmanInput, float KalmanMeasurement) {
+  KalmanState += dt * KalmanInput;
+  KalmanUncertainty += dt * dt * 16.0;
+  float KalmanGain = KalmanUncertainty / (KalmanUncertainty + 1.0);
+  KalmanState += KalmanGain * (KalmanMeasurement - KalmanState);
+  KalmanUncertainty = (1 - KalmanGain) * KalmanUncertainty;
+  Kalman1DOutput[0] = KalmanState;
+  Kalman1DOutput[1] = KalmanUncertainty;
+}
+
+// -------------------- Tasks --------------------
+void SensorTask(void *pvParameters) {
+  for (;;) {
+    mpu.getEvent(&accel, &gyroscope, &temp);
+
+    float gyro_Pitch_x = (gyroscope.gyro.x * 180 / M_PI) - RateCalibrationPitch;
+    float accX = (accel.acceleration.x / 9.81) - 0.06;
+    float accY = (accel.acceleration.y / 9.81) - 0.01;
+    float accZ = (accel.acceleration.z / 9.81) + 0.035;
+
+
+    float AccAnglePitch = atan2(-accX, sqrt(accY * accY + accZ * accZ)) * 180 / M_PI;
+
+    kalman_1d(KalmanAnglePitch, KalmanUncertaintyAnglePitch, gyro_Pitch_x, AccAnglePitch);
+    KalmanAnglePitch = Kalman1DOutput[0];
+    KalmanUncertaintyAnglePitch = Kalman1DOutput[1];
+    Serial.print(KalmanAnglePitch);
+    // Save result safely
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    g_pitchAngle = KalmanAnglePitch;
+    xSemaphoreGive(dataMutex);
+
+    vTaskDelay(pdMS_TO_TICKS(dt * 1000)); // 100 Hz
+  }
+}
+
+void ControlTask(void *pvParameters) {
+  for (;;) {
+    float pitch;
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    pitch = g_pitchAngle;
+    xSemaphoreGive(dataMutex);
+
+    float pid_output = PID.compute(setpoint, std::round(pitch));
+    int stepper_speed = pid_output / (360.0 / steps_per_rev);
+
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    g_stepperSpeed = stepper_speed;
+    xSemaphoreGive(dataMutex);
+    Serial.print(" | PID OUTPUT: ");
+    Serial.println(pid_output);
+    vTaskDelay(pdMS_TO_TICKS(dt * 1000)); // 100 Hz
+  }
+}
+
+void MotorTask(void *pvParameters) {
+  for (;;) {
+    int spd;
+    xSemaphoreTake(dataMutex, portMAX_DELAY);
+    spd = g_stepperSpeed;
+    xSemaphoreGive(dataMutex);
+
+    stepper.setSpeed(spd);
+    stepper1.setSpeed(-spd);
+
+    stepper.runSpeed();
+    stepper1.runSpeed();
+
+    vTaskDelay(pdMS_TO_TICKS(1)); // run motors as fast as possible
+  }
+}
+
+void UpdatePIDTask(void *pvParameters) {
+  const float alpha = 0.1;
+  for (;;) {
+    float pot = analogRead(POT_PIN);
+    if (digitalRead(Kp_Button) == LOW) {
+      float kpa = mapf(pot, 0, 4095, 30, 70);
+      kp = kp + alpha * (kpa - kp);
+    } else if (digitalRead(Ki_Button) == LOW) {
+      float kia = mapf(pot, 0, 4095, 0.001, 0.05);
+      ki = ki + alpha * (kia - ki);
+    } else if (digitalRead(Kd_Button) == LOW) {
+      float kda = mapf(pot, 0, 4095, 0.0, 0.5);
+      kd = kd + alpha * (kda - kd);
+    }
+    PID.setTunings(kp, ki, kd);
+
+    vTaskDelay(pdMS_TO_TICKS(50)); // adjust every 50ms
+  }
+}
+
+// -------------------- SETUP --------------------
+void setup() {
+  Serial.begin(115200);
+  pinMode(Kp_Button, INPUT_PULLUP);
+  pinMode(Ki_Button, INPUT_PULLUP);
+  pinMode(Kd_Button, INPUT_PULLUP);
+
+  stepper.setMaxSpeed(4000);
+  stepper.setAcceleration(800);
+  stepper1.setMaxSpeed(4000);
+  stepper1.setAcceleration(800);
+
+
+
+  if (!mpu.begin()) {
+    Serial.println("Failed to find MPU6050 chip");
+    while (1) delay(10);
+  }
+  mpu.setGyroRange(mpu6050_gyro_range_t::MPU6050_RANGE_500_DEG);
+  mpu.setAccelerometerRange(mpu6050_accel_range_t::MPU6050_RANGE_4_G);
+  mpu.setFilterBandwidth(mpu6050_bandwidth_t::MPU6050_BAND_10_HZ);
+  
+  delay(100);
+  // Calibrate Gyroscope
+  for(int RateCalibrationIteration = 0; RateCalibrationIteration < 2000; RateCalibrationIteration++){
+    mpu.getEvent(&accel, &gyroscope, &temp);
+    RateCalibrationRoll += gyroscope.gyro.x * 180 / M_PI;// This were in rad/s. then we converted them to degrees/s
+    RateCalibrationPitch += gyroscope.gyro.y * 180 / M_PI;// This were in rad/s. then we converted them to degrees/s
+    RateCalibrationYaw += gyroscope.gyro.z * 180 / M_PI;// This were in rad/s. then we converted them to degrees/s
+    delay(1);
+  
+  }
+  RateCalibrationPitch /= 2000;
+  RateCalibrationRoll /= 2000;
+  RateCalibrationYaw /= 2000;
+  /*
+  Rate Calibration Pitch: 0.09
+  Rate Calibration Roll: 0.27
+  Rate Calibration Yaw: -1.67
+  */
+  dataMutex = xSemaphoreCreateMutex();
+
+  // Create tasks
+  xTaskCreatePinnedToCore(SensorTask, "SensorTask", 4096, NULL, 2, NULL, 1);
+  xTaskCreatePinnedToCore(ControlTask, "ControlTask", 4096, NULL, 2, NULL, 1);
+  xTaskCreatePinnedToCore(MotorTask, "MotorTask", 4096, NULL, 1, NULL, 1);
+  xTaskCreatePinnedToCore(UpdatePIDTask, "UpdatePIDTask", 2048, NULL, 1, NULL, 1);
+}
+
+void loop() {
+  // Empty: tasks handle everything
+}
