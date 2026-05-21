@@ -137,6 +137,23 @@ void setupServer(){
     saveStoredValues();
     request->send(200, "text/plain", "Setpoint updated and stored");
   });
+  server.on("/setFilterParams", HTTP_GET, [](AsyncWebServerRequest *request){
+    if(request->hasParam("filter-complementary")){
+      imu.which_filter = IMUConsole::COMPLEMENTARY;
+      if(request->hasParam("alpha")){
+        float alpha = request->getParam("alpha")->value().toFloat();
+        imu.setFilterParams(alpha);
+      }
+    }
+    else if(request->hasParam("filter-kalman")){
+      imu.which_filter = IMUConsole::KALMAN;
+      if(request->hasParam("stdv_model_uncertainty") && request->hasParam("stdv_measurement_uncertainty")){
+        float stdv_model_uncertainty = request->getParam("stdv_model_uncertainty")->value().toFloat();
+        float stdv_measurement_uncertainty = request->getParam("stdv_measurement_uncertainty")->value().toFloat();
+        imu.setFilterParams(stdv_model_uncertainty, stdv_measurement_uncertainty);
+      }
+    }
+  });
   // server.on("/stepoint", HTTP_GET, [](AsyncWebServerRequest *request){
   //   if(request->hasParam("setpoint"))
   //   {
@@ -308,13 +325,7 @@ void loop()
       Serial.print("Got nothing! \n");
     }
     uint32_t end_time = millis();
-    // Serial.print(" Bluetooth read time: ");
-    // Serial.print(end_time_read - start_time);// around 20 microsec
-    // Serial.print(" Scanning buffer time: ");
-    // Serial.print(end_time - end_time_read);// around 20 microsec
-    // Serial.print(" Total Time: ");
-    // Serial.print(end_time - start_time);
-    // Serial.println(" ");
+ 
   }
  
   unsigned long firstTime = micros(); //this loop takes about 3ms to execute
@@ -323,25 +334,35 @@ void loop()
     Serial.println("IMU read failed");
   }
 
-  IMUConsole::ComplementaryOutput imuComplementary = imu.applyComplementaryFilter(0.9997f);
+  IMUConsole::ComplementaryOutput imuComplementary = imu.applyComplementaryFilter();
   IMUConsole::KalmanOutput imuKalman = imu.applyOneDimensionKalmanFilter(3.0f, 0.971f);
 
-  if(!started && imuComplementary.angleY < 0.5 && imuComplementary.angleY > -0.4){//imuComplementary[1] is gyroY
+  if(!started && imuComplementary.angleY < 1 && imuComplementary.angleY > -1){//imuComplementary[1] is gyroY
     pitch_complementary_angle = imuComplementary.angleY;
     started = true;
     PID.restart();
   }
 
-  pitch_complementary_angle = imuComplementary.angleY;
-  pitch_kalman_angle = imuKalman.angleY;
+
+
 
   Serial.printf("complementary_angle:%.2f,Angle_Kalman:%.2f", pitch_complementary_angle, pitch_kalman_angle);
   // Update setpoint BEFORE PID computation
   new_x_setpoint = j1_bl_packet.x;
   new_y_setpoint = j1_bl_packet.y;        
     // Serial.printf(" new_x: %.2f, new_y: %.2f | \n", new_x_setpoint, new_y_setpoint);
-
-  float pid_output = PID.compute(setpoint, pitch_complementary_angle , new_x_setpoint);
+  float pid_output = 0.0;
+  switch(imu.which_filter){
+    case IMUConsole::COMPLEMENTARY:
+      pitch_complementary_angle = imuComplementary.angleY;
+      pid_output = PID.compute(setpoint, pitch_complementary_angle , new_x_setpoint);
+      break;
+    case IMUConsole::KALMAN:
+      pitch_kalman_angle = imuKalman.angleY;
+      pid_output = PID.compute(setpoint, pitch_kalman_angle , new_x_setpoint);
+      break;
+  }
+  
   pid_output *= -1.0;
     
     if(-5 < pid_output && pid_output < 5)
@@ -354,11 +375,11 @@ void loop()
 
   left_m_pid_out = left_m_pid_out - new_y_setpoint;
   right_m_pid_out = right_m_pid_out + new_y_setpoint;  
-  // Serial.printf(" PID output=%.2f left motor speed: %.2f, right motor speed: %.2f |", pid_output, left_m_pid_out, right_m_pid_out);
+  Serial.printf(" PID output=%.2f left motor speed: %.2f, right motor speed: %.2f |", pid_output, left_m_pid_out, right_m_pid_out);
 
   // Serial.printf("left motor speed: %d, right motor speed: %d \n", left_m_speed, right_m_speed);
-  // if(pitch_complementary_angle > 21 || pitch_complementary_angle < -21){
-  if(pitch_kalman_angle > 21 || pitch_kalman_angle < -21){
+  if(pitch_complementary_angle > 21 || pitch_complementary_angle < -21){
+  // if(pitch_kalman_angle > 21 || pitch_kalman_angle < -21){
     left_m_pid_out = 0;
     right_m_pid_out = 0;
     stepper_speed = 0;
@@ -381,16 +402,10 @@ void loop()
   // Serial.print(stepper_speed);
 
 
-Serial.print("\n");
+  Serial.print("\n");
   // update_k_terms();
 
   lastTime = micros();
-
-  // float aantal_revoluties_s_coefficient = 1.0; // 1 rev/s as default (adjust as needed)
-  // uint32_t modulation_t = int(1/(1600 * aantal_revoluties_s_coefficient) *1e6);
-  // Serial.print(lastTime - firstTime);
-  // Serial.print("loop time (us): ");
-  // Serial.print("\n");// Serial.print(pitch_complementary_angle);
   if((dt*1000000) - (lastTime-firstTime) > 0){
     delayMicroseconds((dt*1000000) - (lastTime-firstTime));
   }

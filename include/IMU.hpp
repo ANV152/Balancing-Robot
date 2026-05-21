@@ -22,6 +22,11 @@ struct ComplementaryOutput{
     float angleY = 0.0f;
     float angleZ = 0.0f;
   };
+  
+  enum FilterType{
+    COMPLEMENTARY,
+    KALMAN
+  } which_filter = COMPLEMENTARY;
   bool start() {
     if (!mpu.begin()) {
       started = false;
@@ -68,10 +73,16 @@ struct ComplementaryOutput{
     unsigned long now = micros();
     // float dt = lastUpdateMicros ? (now - lastUpdateMicros) * 1e-6f : 0.0f;
     lastUpdateMicros = now;
-
     accPitchAngle = atan2f(-accelX, sqrtf(accelY * accelY + accelZ * accelZ)) * (180.0f / 3.14159265f);
     
     
+  }
+  void setFilterParams(float alpha){
+    filterParams.alpha = alpha;
+  }
+  void setFilterParams(float stdv_model_uncertainty, float stdv_measurement_uncertainty){
+    filterParams.stdv_model_uncertainty = stdv_model_uncertainty;
+    filterParams.stdv_measurement_uncertainty = stdv_measurement_uncertainty;
   }
 
   void calibrateGyro() {
@@ -91,24 +102,24 @@ struct ComplementaryOutput{
   }
 
 
-  IMUConsole::ComplementaryOutput applyComplementaryFilter(float alpha) {
+  IMUConsole::ComplementaryOutput applyComplementaryFilter() {
     // complementaryAngle.angleX = complementaryAngle.angleX * alpha + accel * (1.0f - alpha);//gyro x
     float gyroPitchAngle = (gyroY  * 180.0f / 3.14159265f) * dt;
     complementaryAngle.angleY += gyroPitchAngle;
-    complementaryAngle.angleY = complementaryAngle.angleY * alpha + accPitchAngle * (1.0f - alpha);//gyro y
+    complementaryAngle.angleY = complementaryAngle.angleY * filterParams.alpha + accPitchAngle * (1.0f - filterParams.alpha);//gyro y
     // complementaryAngle.angleZ = complementaryAngle.angleZ * alpha + gyroPitchAngle * (1.0f - alpha);//gyro z
     return complementaryAngle;
   }
 
-  IMUConsole::KalmanOutput applyOneDimensionKalmanFilter(float stdv_model_uncertainty, float stdv_measurement_uncertainty) {
+  IMUConsole::KalmanOutput applyOneDimensionKalmanFilter() {
     // unsigned long now = micros();
     // float dt = lastUpdateMicros ? (now - lastUpdateMicros) * 1e-6f : 0.0f;
     // lastUpdateMicros = now;
     float gyroRate = (gyroY  * 180.0f / 3.14159265f) * dt;
     kalmanAngle.angleY += gyroRate * dt;// gyro Y
-    predictionUncertainty += dt * dt * stdv_model_uncertainty * stdv_model_uncertainty;
+    predictionUncertainty += dt * dt * filterParams.stdv_model_uncertainty * filterParams.stdv_model_uncertainty;
 
-    float measurementVariance = stdv_measurement_uncertainty * stdv_measurement_uncertainty;
+    float measurementVariance = filterParams.stdv_measurement_uncertainty * filterParams.stdv_measurement_uncertainty;
     float kalmanGain = predictionUncertainty / (predictionUncertainty + measurementVariance);
 
     kalmanAngle.angleY += kalmanGain * (accPitchAngle - kalmanAngle.angleY);
@@ -117,6 +128,7 @@ struct ComplementaryOutput{
     return kalmanAngle;
   }
 
+  
   float accelX;
   float accelY;
   float accelZ;
@@ -134,6 +146,12 @@ private:
 //   float gyroPitchAngle;
   IMUConsole::ComplementaryOutput complementaryAngle;
   IMUConsole::KalmanOutput kalmanAngle;
+    struct FilterParms{
+    float alpha = 0.9997;
+    float stdv_model_uncertainty = 3.0;
+    float stdv_measurement_uncertainty = 0.8;
+  } filterParams;
+
   float predictionUncertainty;
   float gyroOffsetX;    
   float gyroOffsetY;
@@ -144,6 +162,8 @@ private:
   sensors_event_t accelEvent;
   sensors_event_t gyroEvent;
   sensors_event_t tempEvent;
+
+
 };
 
 #endif // IMU_HPP
