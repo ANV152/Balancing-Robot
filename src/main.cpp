@@ -209,7 +209,6 @@ void update_k_terms() {
 
 void setup()
 {
-
   //sda, scl
   Wire.begin(21,22, 400000);
   Serial.begin(115200);
@@ -335,16 +334,13 @@ void loop()
   }
 
   IMUConsole::ComplementaryOutput imuComplementary = imu.applyComplementaryFilter();
-  IMUConsole::KalmanOutput imuKalman = imu.applyOneDimensionKalmanFilter(3.0f, 0.971f);
+  IMUConsole::KalmanOutput imuKalman = imu.applyOneDimensionKalmanFilter();
 
   if(!started && imuComplementary.angleY < 1 && imuComplementary.angleY > -1){//imuComplementary[1] is gyroY
     pitch_complementary_angle = imuComplementary.angleY;
     started = true;
     PID.restart();
   }
-
-
-
 
   Serial.printf("complementary_angle:%.2f,Angle_Kalman:%.2f", pitch_complementary_angle, pitch_kalman_angle);
   // Update setpoint BEFORE PID computation
